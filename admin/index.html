@@ -7321,6 +7321,17 @@ total,
     }
 
 
+    // The enquiry list does not carry the planner answers, so read them for the school notes.
+    async function fetchSchoolEnquiryData(id){
+      const {data,error}=await supabaseClient.from("enquiries").select("enquiry_data").eq("id",id).single();
+      if(error)throw error;
+      return data.enquiry_data||{};
+    }
+    async function loadSchoolEnquiryData(enquiry){
+      if(!String(enquiry.event_type||enquiry.enquiry_type||"").toLowerCase().includes("school"))return;
+      try{enquiry.enquiry_data=await fetchSchoolEnquiryData(enquiry.id);}
+      catch(error){console.error("Could not load school planner answers:",error);enquiry.enquiry_data=undefined;}
+    }
     function schoolQuickData(){return (currentEnquiry&&currentEnquiry.enquiry_data&&currentEnquiry.enquiry_data.school_call_plan)||{};}
     function schoolQuickGroup(id,label,...options){const saved=schoolQuickData()[id];const selected=Array.isArray(saved)?saved:(saved?[saved]:[]);return `<div class="quick-group" data-quick-group="${id}"><span class="quick-label">${label}</span><div class="quick-tiles">${options.map(v=>`<button type="button" class="quick-tile ${selected.includes(v)?"active":""}" data-value="${escapeHtml(v)}">${escapeHtml(v)}</button>`).join("")}</div></div>`;}
     function bindSchoolQuickPanel(){
@@ -7328,13 +7339,17 @@ total,
       document.getElementById("saveSchoolCallNotes")?.addEventListener("click",saveSchoolCallNotes);
     }
     async function saveSchoolCallNotes(){
-      if(!currentEnquiry)return;const button=document.getElementById("saveSchoolCallNotes"),status=document.getElementById("schoolQuickStatus");button.disabled=true;button.textContent="Saving...";
+      if(!currentEnquiry)return;const target=currentEnquiry,button=document.getElementById("saveSchoolCallNotes"),status=document.getElementById("schoolQuickStatus");
+      if(!target.enquiry_data){status.textContent="Earlier answers did not load. Close and reopen this enquiry before saving.";status.className="quick-save-status";return;}
+      button.disabled=true;button.textContent="Saving...";
       const plan={};document.querySelectorAll("[data-quick-group]").forEach(group=>{const vals=[...group.querySelectorAll(".quick-tile.active")].map(x=>x.dataset.value);if(vals.length)plan[group.dataset.quickGroup]=["schoolActivities","schoolLighting"].includes(group.dataset.quickGroup)?vals:vals[0];});
-      const event_date=document.getElementById("schoolEventDate")?.value||null,event_start_time=document.getElementById("schoolStartTime")?.value||null,event_finish_time=document.getElementById("schoolFinishTime")?.value||null,approx_guests=document.getElementById("schoolNumbers")?.value.trim()||null,venue_suburb=document.getElementById("schoolVenue")?.value.trim()||currentEnquiry.venue_suburb||null,school_call_notes=document.getElementById("schoolExtraNotes")?.value.trim()||"";
-      const enquiry_data={...(currentEnquiry.enquiry_data||{}),school_call_plan:plan,school_call_notes,school_call_updated_at:new Date().toISOString()};
-      const {data,error}=await supabaseClient.from("enquiries").update({event_date,event_start_time,event_finish_time,approx_guests,venue_suburb,enquiry_data,status:currentEnquiry.status==="new"?"contacted":currentEnquiry.status}).eq("id",currentEnquiry.id).select().single();
-      if(error){console.error(error);status.textContent="Could not save — try again.";status.className="quick-save-status";button.disabled=false;button.textContent="Save School Call Notes";return;}
-      currentEnquiry=data;const idx=allEnquiries.findIndex(x=>String(x.id)===String(data.id));if(idx>=0)allEnquiries[idx]=data;status.textContent="Saved to this OZZ reference ✓";status.className="quick-save-status ok";button.disabled=false;button.textContent="Save School Call Notes";updateStats();filterEnquiries();
+      const event_date=document.getElementById("schoolEventDate")?.value||null,event_start_time=document.getElementById("schoolStartTime")?.value||null,event_finish_time=document.getElementById("schoolFinishTime")?.value||null,approx_guests=document.getElementById("schoolNumbers")?.value.trim()||null,venue_suburb=document.getElementById("schoolVenue")?.value.trim()||target.venue_suburb||null,school_call_notes=document.getElementById("schoolExtraNotes")?.value.trim()||"";
+      const saveFailed=error=>{console.error(error);status.textContent="Could not save — try again.";status.className="quick-save-status";button.disabled=false;button.textContent="Save School Call Notes";};
+      let latestData;try{latestData=await fetchSchoolEnquiryData(target.id);}catch(error){saveFailed(error);return;}
+      const enquiry_data={...latestData,school_call_plan:plan,school_call_notes,school_call_updated_at:new Date().toISOString()};
+      const {data,error}=await supabaseClient.from("enquiries").update({event_date,event_start_time,event_finish_time,approx_guests,venue_suburb,enquiry_data,status:target.status==="new"?"contacted":target.status}).eq("id",target.id).select().single();
+      if(error){saveFailed(error);return;}
+      if(currentEnquiry===target)currentEnquiry=data;const idx=allEnquiries.findIndex(x=>String(x.id)===String(data.id));if(idx>=0)allEnquiries[idx]=data;status.textContent="Saved to this OZZ reference ✓";status.className="quick-save-status ok";button.disabled=false;button.textContent="Save School Call Notes";updateStats();filterEnquiries();
     }
 
     function renderModalContent() {
@@ -9550,6 +9565,8 @@ total,
         await loadEnquiryWorkflow(
           enquiry.id
         );
+
+        await loadSchoolEnquiryData(enquiry);
 
         await seedWeddingRequestedExtras();
 
